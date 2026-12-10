@@ -13,7 +13,8 @@ struct LibraryView: View {
 
     @State private var searchText = ""
     @State private var isCreating = false
-    @State private var path: [Piece] = []
+    @State private var path = NavigationPath()
+    @State private var recentlyDeleted: Piece?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -29,6 +30,11 @@ struct LibraryView: View {
             .navigationTitle("Unblank")
             .searchable(text: $searchText, prompt: "Search your writing")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Recently Deleted", systemImage: "trash") {
+                        path.append(LibraryRoute.recentlyDeleted)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("New piece", systemImage: "square.and.pencil") {
                         isCreating = true
@@ -38,6 +44,17 @@ struct LibraryView: View {
             .navigationDestination(for: Piece.self) { piece in
                 PieceView(piece: piece)
             }
+            .navigationDestination(for: LibraryRoute.self) { route in
+                switch route {
+                case .recentlyDeleted: RecentlyDeletedView()
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let piece = recentlyDeleted {
+                    undoBanner(for: piece)
+                }
+            }
+            .task { RecentlyDeleted.purgeExpired(in: modelContext) }
             .sheet(isPresented: $isCreating) {
                 NewPieceView { piece in
                     path.append(piece)
@@ -69,12 +86,45 @@ struct LibraryView: View {
                 }
                 .swipeActions(edge: .trailing) {
                     Button("Delete", systemImage: "trash", role: .destructive) {
-                        withAnimation { piece.moveToRecentlyDeleted() }
+                        delete(piece)
                     }
                 }
             }
         }
         .listStyle(.plain)
+    }
+
+    private func delete(_ piece: Piece) {
+        withAnimation {
+            piece.moveToRecentlyDeleted()
+            recentlyDeleted = piece
+        }
+        try? modelContext.save()
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            withAnimation { if recentlyDeleted === piece { recentlyDeleted = nil } }
+        }
+    }
+
+    /// Delete with undo: a short-lived banner after a swipe delete.
+    private func undoBanner(for piece: Piece) -> some View {
+        HStack(spacing: 14) {
+            Text("Moved to Recently Deleted")
+                .font(.callout)
+            Button("Undo") {
+                withAnimation {
+                    piece.restore()
+                    recentlyDeleted = nil
+                }
+                try? modelContext.save()
+            }
+            .font(.callout.weight(.semibold))
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(.regularMaterial, in: .capsule)
+        .padding(.bottom, 72)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private var emptyState: some View {
@@ -121,4 +171,10 @@ private struct LibraryRow: View {
 #Preview {
     LibraryView()
         .modelContainer(for: [Piece.self, StarterQuestion.self, Snapshot.self], inMemory: true)
+}
+
+/// Screens the library pushes that are not a piece. Kept on the same path as pieces:
+/// mixing `navigationDestination(isPresented:)` with a path-driven stack is unreliable.
+private enum LibraryRoute: Hashable {
+    case recentlyDeleted
 }
