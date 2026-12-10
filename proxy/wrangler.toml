@@ -1,0 +1,8 @@
+# Cloudflare Worker config. Not deployed yet: run `npx wrangler login`, then
+# `npx wrangler secret put ANTHROPIC_API_KEY`, then `npx wrangler deploy`.
+name = "unblank-proxy"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[observability]
+enabled = true
